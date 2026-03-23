@@ -1,0 +1,500 @@
+local player = game.Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local rootPart = character:WaitForChild("HumanoidRootPart")
+
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+
+-- ============================================
+-- CONFIGURATION
+-- ============================================
+local CONFIG = {
+    -- Movement
+    superSpeed = 60,
+    jumpPower = 120,
+    
+    -- Abilities
+    dashDistance = 25,
+    teleportDistance = 50,
+    spinSpeed = 25,
+    flightSpeed = 50,
+    shieldRadius = 20,
+    
+    -- Features
+    canDoubleJump = true,
+    infiniteJump = true,
+    enableDash = true,
+    enableTeleport = true,
+    enableSpin = true,
+    enableFlight = true,
+    enableInvisibility = true,
+    enableShield = true,
+    
+    -- Cooldowns (in seconds)
+    dashCooldown = 0.5,
+    teleportCooldown = 1,
+    spinCooldown = 0.3,
+    flightCooldown = 2,
+    invisibilityCooldown = 1,
+    shieldCooldown = 2,
+}
+
+-- ============================================
+-- STATE MANAGEMENT
+-- ============================================
+local STATE = {
+    doubleJumpReady = true,
+    isSpinning = false,
+    isFlying = false,
+    isInvisible = false,
+    shieldActive = false,
+    powerEnabled = true,
+    
+    -- Cooldowns
+    lastDashTime = 0,
+    lastTeleportTime = 0,
+    lastSpinTime = 0,
+    lastFlightTime = 0,
+    lastInvisibilityTime = 0,
+    lastShieldTime = 0,
+    
+    -- Flight data
+    flightVelocity = Vector3.new(0, 0, 0),
+}
+
+-- ============================================
+-- GUI SETUP
+-- ============================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "PowersGUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = player:WaitForChild("PlayerGui")
+
+local function createLabel(name, position, size)
+    local label = Instance.new("TextLabel")
+    label.Name = name
+    label.Size = size
+    label.Position = position
+    label.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    label.BackgroundTransparency = 0.3
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.TextSize = 14
+    label.Font = Enum.Font.GothamBold
+    label.BorderSizePixel = 0
+    label.Parent = ScreenGui
+    return label
+end
+
+local function createButton(name, position, size, color, text)
+    local button = Instance.new("TextButton")
+    button.Name = name
+    button.Size = size
+    button.Position = position
+    button.BackgroundColor3 = color
+    button.BackgroundTransparency = 0.2
+    button.TextColor3 = Color3.fromRGB(255, 255, 255)
+    button.TextSize = 12
+    button.Font = Enum.Font.GothamBold
+    button.BorderSizePixel = 2
+    button.BorderColor3 = color
+    button.Text = text
+    button.Parent = ScreenGui
+    return button
+end
+
+-- Title
+local titleLabel = createLabel("Title", UDim2.new(0, 20, 0, 20), UDim2.new(0, 300, 0, 30))
+titleLabel.Text = "⚡ PLAYER POWERS HUB"
+titleLabel.TextSize = 18
+
+-- Status
+local statusLabel = createLabel("Status", UDim2.new(0, 20, 0, 60), UDim2.new(0, 300, 0, 25))
+statusLabel.Text = "🟢 Powers: ENABLED"
+
+-- Cooldown displays
+local cooldownLabels = {}
+local abilities = {
+    {name = "Dash", y = 100, color = Color3.fromRGB(0, 150, 255)},
+    {name = "Teleport", y = 135, color = Color3.fromRGB(255, 0, 255)},
+    {name = "Spin", y = 170, color = Color3.fromRGB(255, 200, 0)},
+    {name = "Flight", y = 205, color = Color3.fromRGB(0, 255, 100)},
+    {name = "Invisibility", y = 240, color = Color3.fromRGB(100, 100, 255)},
+    {name = "Shield", y = 275, color = Color3.fromRGB(255, 100, 0)},
+}
+
+-- Create buttons for each ability
+local abilityButtons = {}
+for _, ability in ipairs(abilities) do
+    local label = createLabel(ability.name .. "Label", UDim2.new(0, 20, 0, ability.y), UDim2.new(0, 200, 0, 25))
+    label.Text = "✓ " .. ability.name .. " [READY]"
+    label.TextColor3 = ability.color
+    cooldownLabels[ability.name] = label
+    
+    local button = createButton(ability.name .. "Button", UDim2.new(0, 230, 0, ability.y), UDim2.new(0, 80, 0, 25), ability.color, "USE")
+    abilityButtons[ability.name] = button
+end
+
+-- Power toggle button
+local powerButton = createButton("PowerButton", UDim2.new(0, 20, 0, 320), UDim2.new(0, 290, 0, 30), Color3.fromRGB(100, 100, 100), "🔌 TOGGLE POWERS")
+
+-- ============================================
+-- UTILITY FUNCTIONS
+-- ============================================
+local function getCurrentTime()
+    return tick()
+end
+
+local function canUseDash()
+    return getCurrentTime() - STATE.lastDashTime >= CONFIG.dashCooldown
+end
+
+local function canUseTeleport()
+    return getCurrentTime() - STATE.lastTeleportTime >= CONFIG.teleportCooldown
+end
+
+local function canUseSpin()
+    return getCurrentTime() - STATE.lastSpinTime >= CONFIG.spinCooldown
+end
+
+local function canUseFlight()
+    return getCurrentTime() - STATE.lastFlightTime >= CONFIG.flightCooldown
+end
+
+local function canUseInvisibility()
+    return getCurrentTime() - STATE.lastInvisibilityTime >= CONFIG.invisibilityCooldown
+end
+
+local function canUseShield()
+    return getCurrentTime() - STATE.lastShieldTime >= CONFIG.shieldCooldown
+end
+
+local function createParticleEffect(position, color, size)
+    size = size or 0.5
+    local part = Instance.new("Part")
+    part.Shape = Enum.PartType.Ball
+    part.Size = Vector3.new(size, size, size)
+    part.Color = color
+    part.CanCollide = false
+    part.CFrame = CFrame.new(position)
+    part.TopSurface = Enum.SurfaceType.Smooth
+    part.BottomSurface = Enum.SurfaceType.Smooth
+    
+    local velocity = Instance.new("BodyVelocity")
+    velocity.Velocity = Vector3.new(math.random(-5, 5), math.random(5, 10), math.random(-5, 5))
+    velocity.Parent = part
+    
+    part.Parent = workspace
+    
+    game:GetService("Debris"):AddItem(part, 0.5)
+    return part
+end
+
+local function playSound(soundId, volume)
+    volume = volume or 0.5
+    local sound = Instance.new("Sound")
+    sound.SoundId = "rbxassetid://" .. soundId
+    sound.Volume = volume
+    sound.Parent = rootPart
+    sound:Play()
+    game:GetService("Debris"):AddItem(sound, 2)
+end
+
+local function updateCooldownDisplay(abilityName, readyTime)
+    local label = cooldownLabels[abilityName]
+    if not label then return end
+    
+    if readyTime <= getCurrentTime() then
+        label.Text = "✓ " .. abilityName .. " [READY]"
+    else
+        local remaining = math.ceil((readyTime - getCurrentTime()) * 100) / 100
+        label.Text = "⏳ " .. abilityName .. " [" .. remaining .. "s]"
+    end
+end
+
+-- ============================================
+-- ABILITY FUNCTIONS
+-- ============================================
+local function dash()
+    if not CONFIG.enableDash or not canUseDash() then return end
+    if not STATE.powerEnabled then return end
+    
+    STATE.lastDashTime = getCurrentTime()
+    
+    local direction = rootPart.CFrame.LookVector
+    local dashVelocity = direction * CONFIG.dashDistance
+    
+    rootPart.Velocity = rootPart.Velocity + dashVelocity
+    createParticleEffect(rootPart.Position, Color3.fromRGB(0, 100, 255), 1)
+    playSound("6030279087", 0.3)
+end
+
+local function teleport()
+    if not CONFIG.enableTeleport or not canUseTeleport() then return end
+    if not STATE.powerEnabled then return end
+    
+    STATE.lastTeleportTime = getCurrentTime()
+    
+    local direction = rootPart.CFrame.LookVector
+    local newPosition = rootPart.Position + (direction * CONFIG.teleportDistance)
+    
+    rootPart.CFrame = CFrame.new(newPosition)
+    
+    for i = 1, 10 do
+        createParticleEffect(newPosition + Vector3.new(math.random(-5, 5), math.random(-5, 5), math.random(-5, 5)), Color3.fromRGB(255, 0, 255))
+    end
+    
+    playSound("6030279087", 0.4)
+end
+
+local function toggleSpin()
+    if not CONFIG.enableSpin then return end
+    if not STATE.powerEnabled then return end
+    if not canUseSpin() then return end
+    
+    STATE.lastSpinTime = getCurrentTime()
+    STATE.isSpinning = not STATE.isSpinning
+    
+    playSound("6030279087", 0.3)
+    print("🌀 Spin: " .. (STATE.isSpinning and "ON" or "OFF"))
+end
+
+local function toggleFlight()
+    if not CONFIG.enableFlight or not canUseFlight() then return end
+    if not STATE.powerEnabled then return end
+    
+    STATE.lastFlightTime = getCurrentTime()
+    STATE.isFlying = not STATE.isFlying
+    
+    if STATE.isFlying then
+        print("✈️ Flight: ACTIVATED")
+        playSound("6030279087", 0.5)
+        createParticleEffect(rootPart.Position, Color3.fromRGB(0, 255, 100), 1.5)
+    else
+        print("✈️ Flight: DEACTIVATED")
+        STATE.flightVelocity = Vector3.new(0, 0, 0)
+    end
+end
+
+local function toggleInvisibility()
+    if not CONFIG.enableInvisibility or not canUseInvisibility() then return end
+    if not STATE.powerEnabled then return end
+    
+    STATE.lastInvisibilityTime = getCurrentTime()
+    STATE.isInvisible = not STATE.isInvisible
+    
+    for _, part in ipairs(character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.Transparency = STATE.isInvisible and 0.5 or 0
+        end
+    end
+    
+    playSound("6030279087", 0.4)
+    print("👻 Invisibility: " .. (STATE.isInvisible and "ON" or "OFF"))
+    
+    createParticleEffect(rootPart.Position, Color3.fromRGB(100, 100, 255), 1)
+end
+
+local function activateShield()
+    if not CONFIG.enableShield or not canUseShield() then return end
+    if not STATE.powerEnabled then return end
+    
+    STATE.lastShieldTime = getCurrentTime()
+    STATE.shieldActive = true
+    
+    local shield = Instance.new("Part")
+    shield.Name = "Shield"
+    shield.Shape = Enum.PartType.Ball
+    shield.Size = Vector3.new(CONFIG.shieldRadius * 2, CONFIG.shieldRadius * 2, CONFIG.shieldRadius * 2)
+    shield.Color = Color3.fromRGB(255, 150, 0)
+    shield.Transparency = 0.4
+    shield.CanCollide = false
+    shield.CFrame = rootPart.CFrame
+    shield.Parent = character
+    
+    local weld = Instance.new("WeldConstraint")
+    weld.Part0 = rootPart
+    weld.Part1 = shield
+    weld.Parent = shield
+    
+    playSound("6030279087", 0.5)
+    print("🛡️ Shield: ACTIVATED")
+    
+    task.wait(2)
+    
+    if shield and shield.Parent then
+        shield:Destroy()
+    end
+    
+    STATE.shieldActive = false
+end
+
+local function togglePower()
+    STATE.powerEnabled = not STATE.powerEnabled
+    local status = STATE.powerEnabled and "ENABLED" or "DISABLED"
+    statusLabel.Text = STATE.powerEnabled and "🟢 Powers: ENABLED" or "🔴 Powers: DISABLED"
+    print("🔌 Powers " .. status)
+    playSound("6030279087", 0.3)
+end
+
+-- ============================================
+-- CHARACTER SETUP
+-- ============================================
+local function applyPowers(char)
+    local hmn = char:WaitForChild("Humanoid")
+    local root = char:WaitForChild("HumanoidRootPart")
+    
+    hmn.WalkSpeed = CONFIG.superSpeed
+    hmn.JumpPower = CONFIG.jumpPower
+    
+    hmn:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+    hmn:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+    
+    if CONFIG.canDoubleJump then
+        hmn.Jumping:Connect(function(active)
+            if active and STATE.doubleJumpReady and STATE.powerEnabled then
+                hmn:ChangeState(Enum.HumanoidStateType.Jumping)
+                STATE.doubleJumpReady = false
+            end
+        end)
+        
+        hmn.FreeFalling:Connect(function()
+            STATE.doubleJumpReady = true
+        end)
+    end
+    
+    if CONFIG.infiniteJump then
+        hmn.Jumping:Connect(function(active)
+            if active and STATE.powerEnabled then
+                hmn:ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+        end)
+    end
+end
+
+-- ============================================
+-- BUTTON INPUT HANDLING
+-- ============================================
+abilityButtons["Dash"].MouseButton1Click:Connect(function()
+    dash()
+end)
+
+abilityButtons["Teleport"].MouseButton1Click:Connect(function()
+    teleport()
+end)
+
+abilityButtons["Spin"].MouseButton1Click:Connect(function()
+    toggleSpin()
+end)
+
+abilityButtons["Flight"].MouseButton1Click:Connect(function()
+    toggleFlight()
+end)
+
+abilityButtons["Invisibility"].MouseButton1Click:Connect(function()
+    toggleInvisibility()
+end)
+
+abilityButtons["Shield"].MouseButton1Click:Connect(function()
+    activateShield()
+end)
+
+powerButton.MouseButton1Click:Connect(function()
+    togglePower()
+end)
+
+-- ============================================
+-- FLIGHT MECHANICS
+-- ============================================
+RunService.RenderStepped:Connect(function()
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+    
+    -- Spinning
+    if STATE.isSpinning then
+        local root = character:FindFirstChild("HumanoidRootPart")
+        root.CFrame = root.CFrame * CFrame.Angles(0, math.rad(CONFIG.spinSpeed), 0)
+    end
+    
+    -- Flight
+    if STATE.isFlying then
+        local root = character:FindFirstChild("HumanoidRootPart")
+        local camera = workspace.CurrentCamera
+        
+        local moveDirection = Vector3.new(0, 0, 0)
+        
+        if UIS:IsKeyDown(Enum.KeyCode.W) then
+            moveDirection = moveDirection + (camera.CFrame.LookVector * Vector3.new(1, 0, 1)).Unit
+        end
+        if UIS:IsKeyDown(Enum.KeyCode.S) then
+            moveDirection = moveDirection - (camera.CFrame.LookVector * Vector3.new(1, 0, 1)).Unit
+        end
+        if UIS:IsKeyDown(Enum.KeyCode.A) then
+            moveDirection = moveDirection - camera.CFrame.RightVector
+        end
+        if UIS:IsKeyDown(Enum.KeyCode.D) then
+            moveDirection = moveDirection + camera.CFrame.RightVector
+        end
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then
+            moveDirection = moveDirection + Vector3.new(0, 1, 0)
+        end
+        if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
+            moveDirection = moveDirection - Vector3.new(0, 1, 0)
+        end
+        
+        if moveDirection.Magnitude > 0 then
+            moveDirection = moveDirection.Unit
+        end
+        
+        STATE.flightVelocity = moveDirection * CONFIG.flightSpeed
+        root.Velocity = STATE.flightVelocity
+        
+        if math.random(1, 5) == 1 then
+            createParticleEffect(root.Position + Vector3.new(math.random(-2, 2), math.random(-2, 2), math.random(-2, 2)), Color3.fromRGB(0, 255, 100), 0.3)
+        end
+    end
+end)
+
+-- ============================================
+-- COOLDOWN UPDATE LOOP
+-- ============================================
+RunService.Heartbeat:Connect(function()
+    if STATE.powerEnabled then
+        updateCooldownDisplay("Dash", STATE.lastDashTime + CONFIG.dashCooldown)
+        updateCooldownDisplay("Teleport", STATE.lastTeleportTime + CONFIG.teleportCooldown)
+        updateCooldownDisplay("Spin", STATE.lastSpinTime + CONFIG.spinCooldown)
+        updateCooldownDisplay("Flight", STATE.lastFlightTime + CONFIG.flightCooldown)
+        updateCooldownDisplay("Invisibility", STATE.lastInvisibilityTime + CONFIG.invisibilityCooldown)
+        updateCooldownDisplay("Shield", STATE.lastShieldTime + CONFIG.shieldCooldown)
+    end
+end)
+
+-- ============================================
+-- CHARACTER RESPAWN HANDLING
+-- ============================================
+player.CharacterAdded:Connect(function(newCharacter)
+    character = newCharacter
+    humanoid = character:WaitForChild("Humanoid")
+    rootPart = character:WaitForChild("HumanoidRootPart")
+    
+    STATE.doubleJumpReady = true
+    STATE.isSpinning = false
+    STATE.isFlying = false
+    STATE.isInvisible = false
+    STATE.shieldActive = false
+    
+    applyPowers(character)
+end)
+
+-- Initialize on first spawn
+applyPowers(character)
+
+print("✅ ULTIMATE Player Powers Loaded!")
+print("\n⚡ AVAILABLE ABILITIES:")
+print("  • Dash - Quick dash forward")
+print("  • Teleport - Teleport ahead")
+print("  • Spin - Spin rotation toggle")
+print("  • Flight - Toggle flight (Use WASD + Space/Ctrl to move)")
+print("  • Invisibility - Become invisible toggle")
+print("  • Shield - 2 second protection dome")
+print("  • Toggle Powers - Enable/Disable all abilities")
+print("\n📱 Click buttons on screen to use abilities!")
